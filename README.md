@@ -1,10 +1,78 @@
 # Hermes Polylang Auto Linker
 
-WordPress Polylang translation linker via REST: link complete post/page translation groups with one explicit language-to-ID map. Admin-only, fail-closed, no guessing, no content rewrites.
+**WordPress plugin that links Polylang translation groups over REST.** Create and publish every language version first, then send one explicit language → post-ID map. The plugin validates everything, locks, saves via Polylang's public API, and reads the group back before saying yes.
 
-Author's site and other tools: https://1xbetpicks.com
+- Admin-only (`manage_options` + per-post `edit_post`) · fail-closed · no guessing from titles/slugs · no content rewrites
+- Pure PHP, no external calls, no telemetry, no tables, no cron · GPL-2.0-or-later
+- Requires WordPress 6.8+ and Polylang Free 3.9.x
+- Built for automated multilingual publishing (REST-first workflows, headless/CMS pipelines)
 
-**许可：GPL-2.0-or-later。** 纯 PHP WordPress 插件，无外部服务、遥测或第三方依赖。Tested target: WordPress 6.8+, Polylang Free 3.9.x.
+Author's site: [1xbetpicks.com](https://1xbetpicks.com) — multilingual football/NBA guides in 11 languages. ·
+[中文说明](#中文说明) below.
+
+## Why this exists
+
+Polylang Free has no REST route to link translations. Publishers automated with the REST API end up opening the editor's Languages box by hand for every post.
+This plugin closes that gap with one deliberate contract: **you state the complete map, it refuses anything incomplete or conflicting.**
+
+## Install
+
+1. WordPress admin → Plugins → Add New → Upload Plugin → upload the zip from [Releases](../../releases), then Activate. (Or clone this repo into `wp-content/plugins/hermes-polylang-auto-linker`.)
+2. Confirm Polylang is active.
+3. Call with an administrator **Application Password** (Users → Profile → Application Passwords; Basic auth over HTTPS). No `wp-admin` session needed.
+
+## Usage
+
+### Posts — `POST /wp-json/hermes-polylang/v1/link`
+
+```http
+POST /wp-json/hermes-polylang/v1/link
+Content-Type: application/json
+```
+
+```json
+{
+  "source_post_id": 1111,
+  "translations": { "en": 1111, "fr": 1112, "de": 1113 }
+}
+```
+
+### Pages — `POST /wp-json/hermes-polylang/v1/link-page`
+
+Same shape with `source_page_id`. Pages whose language is unset and which are not yet in any group get their language assigned from your map first (`pll_set_post_language()`); grouped pages with a mismatched language are rejected.
+
+Rules for both endpoints:
+
+- The map must cover **every configured language exactly once** (validated via `pll_languages_list()`); `source_*_id` must be the default-language entry.
+- Every target must exist, be **published**, have the right type (`post` vs `page`) and, for posts, the right language already.
+- The caller must be able to edit every target, and no target may already belong to a different translation group.
+- Re-submitting an already-linked group returns `already_linked: true` (idempotent).
+
+Example IDs above are placeholders. The eleven-language example in the Chinese section shows the full-map shape.
+
+## Safety & concurrency
+
+- One site-scoped MySQL/MariaDB advisory lock serializes linking (low-frequency op). `409 hermes_pll_group_busy` → resend the same request.
+- `503 hermes_pll_lock_lost` → read the group back before retrying; a dropped connection can leave a partial state, and the response tells you what to check (`current_languages` on page requests).
+- Every success appends one audit line to the PHP error log: source ID, language count, user ID. Nothing else is logged.
+- Manual `wp-admin` edits do not take this lock. Sequence admin edits around automated linking instead of racing them.
+
+## Tests
+
+```bash
+php -l polylang-auto-linker.php
+php tests/test-linker.php   # 72 stub assertions: validation, conflicts, permissions, lock, readback
+```
+
+Stub-based unit tests (WordPress/Polylang functions are faked). After deploying, still verify one real group end-to-end (REST call → `hreflang` in rendered HTML).
+
+## License
+
+GPL-2.0-or-later. See `LICENSE`.
+
+---
+
+## 中文说明
 
 ## 功能
 
@@ -14,7 +82,7 @@ Author's site and other tools: https://1xbetpicks.com
 
 ## 安装
 
-WordPress 后台：**插件 → 安装插件 → 上传插件**，上传 `hermes-polylang-auto-linker.zip` 并启用。REST 接口安装后才会出现。安装后，发布流程可用现有管理员应用密码调用，不需要网页后台登录来逐篇关联。
+WordPress 后台：**插件 → 安装插件 → 上传插件**，上传插件压缩包并启用（或克隆本仓库到 `wp-content/plugins/hermes-polylang-auto-linker`）。REST 接口安装后才会出现。安装后，发布流程可用现有管理员应用密码调用，不需要网页后台登录来逐篇关联。
 
 ## 自动化发布流程
 
@@ -89,7 +157,7 @@ Content-Type: application/json
 
 - 不在前台模板或普通页面请求中运行文章扫描；没有定时任务、队列、外部服务或建表操作。只有收到一次管理员 `POST /link` 时才校验并关联。
 - 一次新关联只申请/释放一个站点级锁，锁归属在保存前后各用一条查询确认；另有两轮文章校验及 Polylang 写入/回读。成本集中在每个翻译组的一次性请求，不随访客页面浏览重复发生。
-- 插件不主动清 页面缓存插件 页面缓存。关联后应核对绕缓存页面的 `hreflang` 与切换器；若普通访问仍旧，再按站点现有缓存流程清缓存并复验。
+- 插件不主动清页面缓存。关联后应核对绕缓存页面的 `hreflang` 与切换器；若普通访问仍旧，再按站点现有缓存流程清缓存并复验。
 
 ## 本地测试
 
